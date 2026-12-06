@@ -14,7 +14,8 @@ nextnext="$(next_repo "$next")"
 if lease_write "$next" "$(now_iso)" "$(now_iso)" "$nextnext" "${RUN_ID:-}"; then
   log "lease written for $next"
 else
-  log "WARN: could not write the lease for $next"
+  log "ERROR: could not write the lease for $next; refusing to dispatch without a recoverable handoff state"
+  exit 1
 fi
 
 dispatched=0
@@ -76,5 +77,8 @@ if [ "$dispatched" = "0" ] && [ -n "${HANDOFF_PAT:-}" ]; then
 fi
 
 if [ "$dispatched" = "0" ]; then
-  log "WARN: handoff did not dispatch — lease already written, watchdog/forward will recover"
+  log "ERROR: handoff did not dispatch — lease was written, but the next VPS was not started"
+  exit 1
 fi
+
+exit 0

@@ -52,20 +52,20 @@ done
 LEFT=$(( JOB_DEADLINE - $(now_epoch) ))
 log "running backup (deadline in $(( LEFT / 60 )) min)"
 BACKUP_DEADLINE_EPOCH="$JOB_DEADLINE" bash "$REPO_ROOT/scripts/backup.sh"
-rc=$?
-if [ "$rc" -eq 0 ]; then
-  log "backup succeeded"
-else
-  log "WARN: backup failed (exit code $rc)"
+backup_rc=$?
+if [ "$backup_rc" -ne 0 ]; then
+  log "ERROR: backup failed (exit code $backup_rc); refusing handoff so the next VPS cannot start without a verified backup"
+  exit "$backup_rc"
 fi
+log "backup succeeded"
 
 log "running handoff"
 bash "$REPO_ROOT/scripts/handoff.sh"
-rc=$?
-if [ "$rc" -eq 0 ]; then
-  log "handoff succeeded"
-else
-  log "WARN: handoff failed (exit code $rc)"
+handoff_rc=$?
+if [ "$handoff_rc" -ne 0 ]; then
+  log "ERROR: handoff failed (exit code $handoff_rc)"
+  exit "$handoff_rc"
 fi
 
-log "cycle complete; exiting cleanly"
+log "handoff succeeded; cycle complete"
+exit 0
