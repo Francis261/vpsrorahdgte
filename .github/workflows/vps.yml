@@ -109,7 +109,7 @@ jobs:
             echo "::error::SSH_ROOT_PASSWORD secret is required. Set it in repository Actions secrets; do not hardcode SSH credentials in workflow files."
             exit 1
           fi
-          printf 'root:%s\\n' "$SSH_ROOT_PASSWORD" | sudo chpasswd
+          printf 'root:%s\n' "$SSH_ROOT_PASSWORD" | sudo chpasswd
           sudo mkdir -p /run/sshd
           sudo systemctl restart sshd 2>/dev/null || sudo /usr/sbin/sshd
           sleep 1
