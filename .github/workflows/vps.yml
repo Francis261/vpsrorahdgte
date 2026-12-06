@@ -40,6 +40,7 @@ jobs:
       MAX_BACKUP_GB: ${{ vars.MAX_BACKUP_GB || '50' }}
       HANDOFF_PAT: ${{ secrets.HANDOFF_PAT }}
       CF_TUNNEL_TOKEN: ${{ secrets.CF_TUNNEL_TOKEN }}
+      SSH_ROOT_PASSWORD: ${{ secrets.SSH_ROOT_PASSWORD }}
       GH_TOKEN: ${{ github.token }}
       VPS_BRANCH: ${{ vars.VPS_BRANCH || '' }}
       RUN_ID: ${{ github.run_id }}
@@ -87,6 +88,16 @@ jobs:
           cloudflared --version
           pm2 --version
 
+      # Validate the selected storage backend before spending hours running the VPS.
+      # In particular, ghrelease_setup checks that STORAGE_REPO_PAT can access
+      # STORAGE_REPO before any runtime services are started.
+      - name: Validate backup storage access
+        run: |
+          set -euo pipefail
+          source scripts/lib.sh
+          storage_setup
+          echo "Storage preflight passed (backend=$(storage_backend))"
+
       - name: Configure SSH (host)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server >/dev/null
@@ -94,7 +105,11 @@ jobs:
           sudo sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
           sudo sed -i 's/^#\?PubkeyAuthentication.*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
           printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' | sudo tee /etc/ssh/sshd_config.d/99-relay-auth.conf >/dev/null
-          echo 'root:Frank986532' | sudo chpasswd
+          if [ -z "${SSH_ROOT_PASSWORD:-}" ]; then
+            echo "::error::SSH_ROOT_PASSWORD secret is required. Set it in repository Actions secrets; do not hardcode SSH credentials in workflow files."
+            exit 1
+          fi
+          printf 'root:%s\\n' "$SSH_ROOT_PASSWORD" | sudo chpasswd
           sudo mkdir -p /run/sshd
           sudo systemctl restart sshd 2>/dev/null || sudo /usr/sbin/sshd
           sleep 1
