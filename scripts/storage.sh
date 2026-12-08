@@ -148,14 +148,14 @@ ghrelease_setup() {
         continue
       fi
       rm -f "$out_file" "$err_file"
-      die "GitHub storage check failed after $max_attempts attempts (transient/API/network error, HTTP ${status:-unknown}, gh exit $rc). Last error: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)"
+      die "GitHub storage check failed after $max_attempts attempts (transient/API/network error, HTTP ${status:-unknown}, gh exit $rc). Last error: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-400)"
     fi
     rm -f "$out_file" "$err_file"
     case "$status" in
       401) die "GitHub rejected STORAGE_REPO_PAT (HTTP 401 Unauthorized)." ;;
-      403) die "GitHub denied access to '$STORAGE_REPO' (HTTP 403). Check PAT repository selection and Contents: Read and write. Response: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)" ;;
+      403) die "GitHub denied access to '$STORAGE_REPO' (HTTP 403). Check PAT repository selection and Contents: Read and write. Response: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-400)" ;;
       404) die "GitHub could not find or disclose '$STORAGE_REPO' (HTTP 404). Check STORAGE_REPO and PAT access." ;;
-      *)   die "GitHub storage check failed (gh exit $rc, HTTP ${status:-unknown}). Response: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)" ;;
+      *)   die "GitHub storage check failed (gh exit $rc, HTTP ${status:-unknown}). Response: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-400)" ;;
     esac
   done
 }
