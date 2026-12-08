@@ -120,10 +120,9 @@ ghrelease_setup() {
 
   command -v gh >/dev/null 2>&1 || die "gh CLI not found (preinstalled on GitHub-hosted runners)"
 
-  # Keep transient GitHub/network failures from being mistaken for bad credentials.
-  # Capture stderr so a permanent 401/403/404 explains the actual failure, but
-  # never print the PAT (even if a CLI error unexpectedly echoes it).
-  local reached="" attempt=1 max_attempts=4 rc err status
+  # Retry transient GitHub/network failures instead of reporting every failure
+  # as a bad PAT. Capture stderr to distinguish auth, permission, and API errors.
+  local reached="" attempt=1 max_attempts=4 rc err status delay
   local out_file="/tmp/storage-repo-check.${BASHPID}.out"
   local err_file="/tmp/storage-repo-check.${BASHPID}.err"
   local expected
@@ -330,26 +329,26 @@ ghrelease_lease_write() {   # $1 = lease json file
 }
  || true)"
 
-    # Retry rate limits, server errors, network/TLS failures, and timeouts.
-    # A plain 403 is not retried: it normally means missing repository access.
+    # Rate limits, 5xx responses, and transport failures are safe to retry.
+    # A non-rate-limit 403 is treated as a real permission failure.
     if printf '%s' "$err" | grep -Eqi 'rate limit|secondary rate limit|abuse detection|HTTP 429|HTTP 5[0-9][0-9]|temporarily unavailable|connection reset|connection refused|failed to connect|TLS handshake|timeout|timed out|unexpected EOF|server misbehaving|could not resolve|name or service not known' || [ "$rc" -eq 124 ]; then
       if [ "$attempt" -lt "$max_attempts" ]; then
-        local delay=$(( attempt * 10 ))
-        log "WARN: GitHub storage access check hit a transient error (attempt $attempt/$max_attempts, HTTP ${status:-unknown}); retrying in ${delay}s"
+        delay=$(( attempt * 10 ))
+        log "WARN: GitHub storage check transient failure (attempt $attempt/$max_attempts, HTTP ${status:-unknown}); retrying in ${delay}s"
         sleep "$delay"
         attempt=$((attempt + 1))
         continue
       fi
       rm -f "$out_file" "$err_file"
-      die "GitHub storage access check failed after $max_attempts attempts due to a transient/API/network error (HTTP ${status:-unknown}, gh exit $rc). Last error: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)"
+      die "GitHub storage check failed after $max_attempts attempts (transient/API/network error, HTTP ${status:-unknown}, gh exit $rc). Last error: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)"
     fi
 
     rm -f "$out_file" "$err_file"
     case "$status" in
-      401) die "GitHub rejected STORAGE_REPO_PAT (HTTP 401 Unauthorized). Check that the Actions secret contains the intended token and that it has not been revoked." ;;
+      401) die "GitHub rejected STORAGE_REPO_PAT (HTTP 401 Unauthorized). Check whether the token is present and valid." ;;
       403) die "GitHub denied access to '$STORAGE_REPO' (HTTP 403 Forbidden). Check the PAT's repository selection and Contents: Read and write permission. GitHub response: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)" ;;
-      404) die "GitHub could not find or disclose '$STORAGE_REPO' (HTTP 404 Not Found). Check STORAGE_REPO spelling and whether the PAT is allowed to access that private repository." ;;
-      *)   die "GitHub storage access check failed (gh exit $rc, HTTP ${status:-unknown}). GitHub CLI response: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)" ;;
+      404) die "GitHub could not find or disclose '$STORAGE_REPO' (HTTP 404 Not Found). Check STORAGE_REPO spelling and PAT access to that private repository." ;;
+      *)   die "GitHub storage check failed (gh exit $rc, HTTP ${status:-unknown}). GitHub CLI response: $(printf '%s' "$err" | tr '\\n' ' ' | cut -c1-400)" ;;
     esac
   done
 }
