@@ -124,15 +124,15 @@ ghrelease_setup() {
   # Capture stderr so a permanent 401/403/404 explains the actual failure, but
   # never print the PAT (even if a CLI error unexpectedly echoes it).
   local reached="" attempt=1 max_attempts=4 rc err status
-  local out_file="/tmp/storage-repo-check.$.out"
-  local err_file="/tmp/storage-repo-check.$.err"
+  local out_file="/tmp/storage-repo-check.${BASHPID}.out"
+  local err_file="/tmp/storage-repo-check.${BASHPID}.err"
   local expected
   expected="$(printf '%s' "$STORAGE_REPO" | tr '[:upper:]' '[:lower:]')"
 
   while [ "$attempt" -le "$max_attempts" ]; do
     : > "$out_file"
     : > "$err_file"
-    if timeout 30 ghs api "repos/$STORAGE_REPO" --jq .full_name >"$out_file" 2>"$err_file"; then
+    if timeout 30 env GH_TOKEN="$STORAGE_REPO_PAT" GH_REPO="$STORAGE_REPO" gh api "repos/$STORAGE_REPO" --jq .full_name >"$out_file" 2>"$err_file"; then
       reached="$(head -1 "$out_file" | tr '[:upper:]' '[:lower:]')"
       rm -f "$out_file" "$err_file"
       [ "$reached" = "$expected" ] || die "GitHub storage check returned an unexpected repository name; expected '$STORAGE_REPO'."
