@@ -120,12 +120,44 @@ ghrelease_setup() {
 
   command -v gh >/dev/null 2>&1 || die "gh CLI not found (preinstalled on GitHub-hosted runners)"
 
-  local reached
-  # '|| true' matters: pipefail + errexit would kill the script silently before
-  # die() gets to explain what went wrong
-  reached="$(ghs api "repos/$STORAGE_REPO" --jq .full_name 2>/dev/null | head -1 | tr '[:upper:]' '[:lower:]' || true)"
-  [ "$reached" = "$(printf '%s' "$STORAGE_REPO" | tr '[:upper:]' '[:lower:]')" ] || \
-    die "cannot reach storage repo '$STORAGE_REPO' with STORAGE_REPO_PAT. Check that (a) the repo exists, (b) the PAT has Contents: Read and write, and (c) the PAT's Repository access includes that repo."
+  local reached="" attempt=1 max_attempts=4 rc err status delay
+  local out_file="/tmp/storage-repo-check.${BASHPID}.out"
+  local err_file="/tmp/storage-repo-check.${BASHPID}.err"
+  local expected
+  expected="$(printf '%s' "$STORAGE_REPO" | tr '[:upper:]' '[:lower:]')"
+  while [ "$attempt" -le "$max_attempts" ]; do
+    : > "$out_file"
+    : > "$err_file"
+    if timeout 30 env GH_TOKEN="$STORAGE_REPO_PAT" GH_REPO="$STORAGE_REPO" gh api "repos/$STORAGE_REPO" --jq .full_name >"$out_file" 2>"$err_file"; then
+      reached="$(head -1 "$out_file" | tr '[:upper:]' '[:lower:]')"
+      rm -f "$out_file" "$err_file"
+      [ "$reached" = "$expected" ] || die "Unexpected repository returned by GitHub."
+      return 0
+    else
+      rc=$?
+    fi
+    err="$(cat "$err_file")"
+    err="${err//"$STORAGE_REPO_PAT"/[REDACTED]}"
+    status="$(printf '%s' "$err" | grep -Eo 'HTTP [0-9]{3}|HTTP/[0-9.]+ [0-9]{3}' | head -1 | grep -Eo '[0-9]{3}$' || true)"
+    if printf '%s' "$err" | grep -Eqi 'rate limit|secondary rate limit|abuse detection|HTTP 429|HTTP 5[0-9][0-9]|temporarily unavailable|connection reset|connection refused|failed to connect|TLS handshake|timeout|timed out|unexpected EOF|server misbehaving|could not resolve|name or service not known' || [ "$rc" -eq 124 ]; then
+      if [ "$attempt" -lt "$max_attempts" ]; then
+        delay=$(( attempt * 10 ))
+        log "WARN: GitHub storage check transient failure (attempt $attempt/$max_attempts, HTTP ${status:-unknown}); retrying in ${delay}s"
+        sleep "$delay"
+        attempt=$((attempt + 1))
+        continue
+      fi
+      rm -f "$out_file" "$err_file"
+      die "GitHub storage check failed after $max_attempts attempts (transient/API/network error, HTTP ${status:-unknown}, gh exit $rc). Last error: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-400)"
+    fi
+    rm -f "$out_file" "$err_file"
+    case "$status" in
+      401) die "GitHub rejected STORAGE_REPO_PAT (HTTP 401 Unauthorized)." ;;
+      403) die "GitHub denied access to '$STORAGE_REPO' (HTTP 403). Check PAT repository selection and Contents: Read and write. Response: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-400)" ;;
+      404) die "GitHub could not find or disclose '$STORAGE_REPO' (HTTP 404). Check STORAGE_REPO and PAT access." ;;
+      *)   die "GitHub storage check failed (gh exit $rc, HTTP ${status:-unknown}). Response: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-400)" ;;
+    esac
+  done
 }
 
 ghrelease_latest_backup_tag() {
