@@ -226,7 +226,9 @@ if [ "$SKIP_HOME" = "0" ]; then
     sudo tar --warning=no-file-changed --ignore-failed-read -cf - \
     -C "$ROOT_HOME" "${HOME_EXCLUDES[@]}" . 2>"$STAGE/home-tar.err" \
     | gzip -1 > "$STAGE/home/home.tar.gz.part"
-  TAR_RC="${PIPESTATUS[0]}"
+  # capture PIPESTATUS in one step — see the note in section 6
+  HOME_PIPE_RC=("${PIPESTATUS[@]}")
+  TAR_RC="${HOME_PIPE_RC[0]:-0}"
   case "$TAR_RC" in
     0|1)
       # 0 = clean, 1 = warnings only ("file changed as we read it") — the
@@ -278,11 +280,18 @@ done
 # pipeline: tar → gzip. Must check BOTH exit codes and verify the gzip stream
 # is valid (not truncated) before promoting .part → final. PIPESTATUS[0]=tar,
 # PIPESTATUS[1]=gzip. gzip -t tests integrity without decompressing.
+#
+# NOTE: PIPESTATUS is reset by the NEXT command after a pipeline, so it has to
+# be copied into an array in one single step. Reading ${PIPESTATUS[0]} and then
+# ${PIPESTATUS[1]} in two separate commands leaves the second read unbound,
+# which is fatal under `set -u` — that is what killed the last run.
 set -o pipefail
 tar -cf - -C "$STAGE" "${INCLUDES[@]}" | gzip -1 > "$STAGE/$ARTIFACT.part"
-TAR_RC=${PIPESTATUS[0]}
-GZIP_RC=${PIPESTATUS[1]}
-set +o pipefail
+PIPE_RC=("${PIPESTATUS[@]}")
+TAR_RC="${PIPE_RC[0]:-0}"
+GZIP_RC="${PIPE_RC[1]:-0}"
+# pipefail is already on for the whole script (`set -uo pipefail` at the top);
+# `set +o pipefail` here would silently disable it for the upload path below.
 
 if [ "$TAR_RC" -ne 0 ] || [ "$GZIP_RC" -ne 0 ] || [ ! -s "$STAGE/$ARTIFACT.part" ]; then
   log "ERROR: tar (rc=$TAR_RC) or gzip (rc=$GZIP_RC) failed, or output empty — nothing to upload"
