@@ -182,6 +182,14 @@ ghrelease_previous_backup_tag() {
     grep "^${BACKUP_TAG_PREFIX}" | head -1 || true
 }
 
+ghrelease_all_backup_tags() {
+  # ALL published backup tags, newest first (for fallback chain)
+  ghs api "repos/$STORAGE_REPO/releases?per_page=100" \
+    --jq "[.[] | select((.draft == false) and (.tag_name | startswith(\"${BACKUP_TAG_PREFIX}\")) and (.assets | length > 0))]
+          | sort_by(.created_at) | reverse | .[].tag_name" 2>/dev/null | \
+    grep "^${BACKUP_TAG_PREFIX}" || true
+}
+
 ghrelease_release_id_by_tag() {   # works for drafts too (tag ref doesn't exist until publish)
   ghs api "repos/$STORAGE_REPO/releases?per_page=100" \
     --jq ".[] | select(.tag_name == \"$1\") | .id" 2>/dev/null | grep -E '^[0-9]+$' | head -1 || true

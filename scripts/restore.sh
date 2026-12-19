@@ -41,27 +41,35 @@ ls -lh "$STAGE/$latest"
 # Extract the outer tarball
 log "extracting backup..."
 if ! tar -xzf "$STAGE/$latest" -C "$STAGE"; then
-  log "ERROR: failed to extract backup tarball $latest — trying previous backup"
+  log "ERROR: failed to extract backup tarball $latest — trying fallback chain"
   rm -rf "$STAGE" && mkdir -p "$STAGE"
+  # Get ALL backup tags (newest first) and try each one after the failed one
+  ALL_TAGS="$(ghrelease_all_backup_tags 2>/dev/null || true)"
   # shellcheck disable=SC2034  # STAGE used by the called function
-  PREV_TAG="$(ghrelease_previous_backup_tag 2>/dev/null || true)"
-  if [ -n "$PREV_TAG" ]; then
-    log "fallback: attempting previous backup $PREV_TAG"
-    # temporarily override the fetch to get the specific previous tag
-    if ghrelease_fetch_specific_backup "$PREV_TAG" "$STAGE"; then
-      log "restoring fallback backup: $PREV_TAG"
-      if tar -xzf "$STAGE/host-backup.tar.gz" -C "$STAGE"; then
-        log "fallback backup extracted successfully"
+  FALLBACK_SUCCESS=0
+  if [ -n "$ALL_TAGS" ]; then
+    while IFS= read -r TAG; do
+      [ -n "$TAG" ] || continue
+      [ "$TAG" = "$latest" ] && continue  # skip the one that just failed
+      log "fallback: attempting backup $TAG"
+      if ghrelease_fetch_specific_backup "$TAG" "$STAGE"; then
+        log "restoring fallback backup: $TAG"
+        if tar -xzf "$STAGE/host-backup.tar.gz" -C "$STAGE"; then
+          log "fallback backup extracted successfully"
+          FALLBACK_SUCCESS=1
+          break
+        else
+          log "ERROR: fallback $TAG also failed to extract — trying next"
+          rm -rf "$STAGE" && mkdir -p "$STAGE"
+        fi
       else
-        log "ERROR: fallback backup also failed to extract — giving up"
-        exit 1
+        log "ERROR: could not fetch fallback $TAG — trying next"
+        rm -rf "$STAGE" && mkdir -p "$STAGE"
       fi
-    else
-      log "ERROR: could not fetch fallback backup $PREV_TAG"
-      exit 1
-    fi
-  else
-    log "ERROR: no previous backup available for fallback"
+    done <<< "$ALL_TAGS"
+  fi
+  if [ "$FALLBACK_SUCCESS" -ne 1 ]; then
+    log "ERROR: no fallback backup available or all failed"
     exit 1
   fi
 fi
