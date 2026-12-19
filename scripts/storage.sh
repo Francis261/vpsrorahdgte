@@ -100,7 +100,7 @@ minio_lease_write() { rclone --config "$RCLONE_CONFIG" moveto "$1" "${BUCKET_ROO
 # NOTE: every call passes GH_TOKEN explicitly instead of exporting it, so a
 # caller's own GH_TOKEN (e.g. watchdog.yml's GITHUB_TOKEN used to reboot
 # vps.yml) is never shadowed by the storage PAT.
-ghs() { GH_TOKEN="$STORAGE_REPO_PAT" GH_REPO="$STORAGE_REPO" gh "$@"; }
+ghs() { GH_TOKEN="$STORAGE_REPO_PAT" GH_REPO="$STORAGE_REPO" GH_CONFIG_DIR="/tmp/gh-config-${BASHPID}" gh "$@"; }
 
 ghrelease_setup() {
   : "${STORAGE_REPO:?STORAGE_REPO not set (secret) — e.g. OtherAccount/vps-relay-storage}"
@@ -125,12 +125,17 @@ ghrelease_setup() {
   local err_file="/tmp/storage-repo-check.${BASHPID}.err"
   local expected
   expected="$(printf '%s' "$STORAGE_REPO" | tr '[:upper:]' '[:lower:]')"
+  # gh CLI tries to read ~/.config/gh/config.yml — on some runners this fails
+  # with "permission denied". Use a writable temp dir for config.
+  local gh_config_dir="/tmp/gh-config-${BASHPID}"
+  mkdir -p "$gh_config_dir"
   while [ "$attempt" -le "$max_attempts" ]; do
     : > "$out_file"
     : > "$err_file"
-    if timeout 30 env GH_TOKEN="$STORAGE_REPO_PAT" GH_REPO="$STORAGE_REPO" gh api "repos/$STORAGE_REPO" --jq .full_name >"$out_file" 2>"$err_file"; then
+    if timeout 30 env GH_TOKEN="$STORAGE_REPO_PAT" GH_REPO="$STORAGE_REPO" GH_CONFIG_DIR="$gh_config_dir" gh api "repos/$STORAGE_REPO" --jq .full_name >"$out_file" 2>"$err_file"; then
       reached="$(head -1 "$out_file" | tr '[:upper:]' '[:lower:]')"
       rm -f "$out_file" "$err_file"
+      rm -rf "$gh_config_dir"
       [ "$reached" = "$expected" ] || die "Unexpected repository returned by GitHub."
       return 0
     else
