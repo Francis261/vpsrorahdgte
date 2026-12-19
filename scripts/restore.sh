@@ -40,10 +40,31 @@ ls -lh "$STAGE/$latest"
 
 # Extract the outer tarball
 log "extracting backup..."
-tar -xzf "$STAGE/$latest" -C "$STAGE" || {
-  log "ERROR: failed to extract backup tarball"
-  exit 1
-}
+if ! tar -xzf "$STAGE/$latest" -C "$STAGE"; then
+  log "ERROR: failed to extract backup tarball $latest — trying previous backup"
+  rm -rf "$STAGE" && mkdir -p "$STAGE"
+  # shellcheck disable=SC2034  # STAGE used by the called function
+  PREV_TAG="$(ghrelease_previous_backup_tag 2>/dev/null || true)"
+  if [ -n "$PREV_TAG" ]; then
+    log "fallback: attempting previous backup $PREV_TAG"
+    # temporarily override the fetch to get the specific previous tag
+    if ghrelease_fetch_specific_backup "$PREV_TAG" "$STAGE"; then
+      log "restoring fallback backup: $PREV_TAG"
+      if tar -xzf "$STAGE/host-backup.tar.gz" -C "$STAGE"; then
+        log "fallback backup extracted successfully"
+      else
+        log "ERROR: fallback backup also failed to extract — giving up"
+        exit 1
+      fi
+    else
+      log "ERROR: could not fetch fallback backup $PREV_TAG"
+      exit 1
+    fi
+  else
+    log "ERROR: no previous backup available for fallback"
+    exit 1
+  fi
+fi
 
 log "contents of extracted backup:"
 ls -la "$STAGE/"

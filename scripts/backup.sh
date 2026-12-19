@@ -275,11 +275,29 @@ for v in "$STAGE"/vol-*.tar.gz; do
   [ -f "$v" ] && INCLUDES+=("$(basename "$v")")
 done
 
+# pipeline: tar → gzip. Must check BOTH exit codes and verify the gzip stream
+# is valid (not truncated) before promoting .part → final. PIPESTATUS[0]=tar,
+# PIPESTATUS[1]=gzip. gzip -t tests integrity without decompressing.
+set -o pipefail
 tar -cf - -C "$STAGE" "${INCLUDES[@]}" | gzip -1 > "$STAGE/$ARTIFACT.part"
-if [ "${PIPESTATUS[0]}" -ne 0 ] && [ ! -s "$STAGE/$ARTIFACT.part" ]; then
-  log "ERROR: could not create $ARTIFACT — nothing to upload"
+TAR_RC=${PIPESTATUS[0]}
+GZIP_RC=${PIPESTATUS[1]}
+set +o pipefail
+
+if [ "$TAR_RC" -ne 0 ] || [ "$GZIP_RC" -ne 0 ] || [ ! -s "$STAGE/$ARTIFACT.part" ]; then
+  log "ERROR: tar (rc=$TAR_RC) or gzip (rc=$GZIP_RC) failed, or output empty — nothing to upload"
+  rm -f "$STAGE/$ARTIFACT.part"
   exit 1
 fi
+
+# Integrity check: gzip -t returns 0 only if the stream is complete/valid.
+# This catches truncated gzip streams that have non-zero size but are corrupt.
+if ! gzip -t "$STAGE/$ARTIFACT.part" 2>/dev/null; then
+  log "ERROR: created $ARTIFACT.part is not a valid gzip stream (truncated?) — refusing to upload"
+  rm -f "$STAGE/$ARTIFACT.part"
+  exit 1
+fi
+
 mv "$STAGE/$ARTIFACT.part" "$STAGE/$ARTIFACT"
 SIZE_BYTES="$(stat -c%s "$STAGE/$ARTIFACT" 2>/dev/null || echo 0)"
 log "artifact ready: $ARTIFACT ($(( SIZE_BYTES / 1024 / 1024 )) MiB)"

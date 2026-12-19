@@ -169,6 +169,14 @@ ghrelease_latest_backup_tag() {
     grep "^${BACKUP_TAG_PREFIX}" | head -1 || true
 }
 
+ghrelease_previous_backup_tag() {
+  # second-newest published backup tag (for fallback if latest is corrupt)
+  ghs api "repos/$STORAGE_REPO/releases?per_page=100" \
+    --jq "[.[] | select((.draft == false) and (.tag_name | startswith(\"${BACKUP_TAG_PREFIX}\")) and (.assets | length > 0))]
+          | sort_by(.created_at) | reverse | .[1].tag_name // empty" 2>/dev/null | \
+    grep "^${BACKUP_TAG_PREFIX}" | head -1 || true
+}
+
 ghrelease_release_id_by_tag() {   # works for drafts too (tag ref doesn't exist until publish)
   ghs api "repos/$STORAGE_REPO/releases?per_page=100" \
     --jq ".[] | select(.tag_name == \"$1\") | .id" 2>/dev/null | grep -E '^[0-9]+$' | head -1 || true
@@ -320,6 +328,53 @@ ghrelease_fetch_latest_backup() {   # $1 = dest dir → echoes filename of verif
   fi
   rm -f "$dest"/chunk_* "$manifest"
   log "backup verified (total sha256 ok)"
+  echo "host-backup.tar.gz"
+}
+
+# Fetch a SPECIFIC backup tag (for fallback when latest is corrupt)
+ghrelease_fetch_specific_backup() {   # $1 = tag, $2 = dest dir → echoes filename
+  local tag="$1" dest="$2" manifest parts i name sha f
+  [ -n "$tag" ] || return 1
+
+  log "restoring from fallback backup release $tag"
+  ghs release download "$tag" --repo "$STORAGE_REPO" --pattern 'manifest.json' --dir "$dest" --clobber || return 1
+  manifest="$dest/manifest.json"
+
+  parts="$(jq -r '.parts // 0' "$manifest")"
+  [ "$parts" -ge 1 ] || { log "ERROR: manifest has no parts"; return 1; }
+  [ "$parts" -le "$MAX_CHUNKS" ] || { log "ERROR: manifest claims $parts chunks > MAX_CHUNKS=$MAX_CHUNKS"; return 1; }
+  [ "$(jq -r '.chunks | length' "$manifest")" -eq "$parts" ] || { log "ERROR: manifest chunk list is inconsistent"; return 1; }
+
+  log "downloading $parts chunk(s) from $tag"
+  local tries=0 ok=""
+  while [ "$tries" -lt 3 ] && [ -z "$ok" ]; do
+    tries=$((tries + 1))
+    ghs release download "$tag" --repo "$STORAGE_REPO" --pattern 'chunk_*' --dir "$dest" --clobber >/dev/null 2>&1 && ok=1
+    [ -n "$ok" ] || { log "WARN: chunk download attempt $tries failed; retrying in 15s"; sleep 15; }
+  done
+  [ -n "$ok" ] || { log "ERROR: could not download chunks"; return 1; }
+
+  # verify every chunk against the manifest before touching anything
+  while read -r sha name; do
+    f="$dest/$name"
+    if [ ! -f "$f" ]; then log "ERROR: missing chunk $name"; return 1; fi
+    if [ "$(sha256sum "$f" | awk '{print $1}')" != "$sha" ]; then
+      log "ERROR: sha256 mismatch for $name — refusing to assemble a corrupt backup"
+      return 1
+    fi
+  done < <(jq -r '.chunks[] | "\(.sha256) \(.name)"' "$manifest")
+
+  # assemble in numeric order and verify the whole archive
+  log "reassembling $(basename "$dest")/host-backup.tar.gz from $parts chunk(s)"
+  # shellcheck disable=SC2046  # chunk names are chunk_0000.., safe to word-split
+  ( cd "$dest" && cat $(ls chunk_* | sort) > host-backup.tar.gz ) || { log "ERROR: reassembly failed"; return 1; }
+  if [ "$(sha256sum "$dest/host-backup.tar.gz" | awk '{print $1}')" != "$(jq -r '.sha256' "$manifest")" ]; then
+    log "ERROR: reassembled archive sha256 mismatch — refusing to restore"
+    rm -f "$dest/host-backup.tar.gz"
+    return 1
+  fi
+  rm -f "$dest"/chunk_* "$manifest"
+  log "fallback backup verified (total sha256 ok)"
   echo "host-backup.tar.gz"
 }
 
